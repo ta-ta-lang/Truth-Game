@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Secret Truth & Voting Game</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #121214; color: #e1e1e6; text-align: center; padding: 20px; }
+        .card { background: #202024; border-radius: 8px; padding: 20px; max-width: 500px; margin: 40px auto; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+        h1 { color: #8257e5; }
+        input, textarea, button { width: 90%; padding: 12px; margin: 10px 0; border-radius: 6px; border: none; font-size: 16px; }
+        input, textarea { background: #121214; color: #fff; border: 1px solid #29292e; }
+        button { background: #8257e5; color: white; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        button:hover { background: #9466ff; }
+        .hidden { display: none; }
+        .rules { text-align: left; background: #29292e; padding: 15px; border-radius: 6px; font-size: 14px; }
+        .player-tag { display: inline-block; background: #29292e; padding: 6px 12px; margin: 5px; border-radius: 20px; border: 1px solid #8257e5; }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <h1>🤫 Truth & Vote</h1>
+        
+        <div id="screen-login">
+            <input type="text" id="username" placeholder="Enter your name..." maxlength="15">
+            <button onclick="joinGame()">Join Game Lobby</button>
+        </div>
+
+        <div id="screen-lobby" class="hidden">
+            <h3>📜 Game Rules</h3>
+            <div class="rules">
+                <p>1. 🕵️ <b>Be 100% Honest:</b> All entries are private until voting.</p>
+                <p>2. 📝 <b>Give Details:</b> Add a short detailed description to prove you aren't lying.</p>
+                <p>3. 🚫 <b>No Skipping:</b> Answers must be at least 10 characters long.</p>
+                <p>4. 🎉 <b>Have fun!</b> It's just a game.</p>
+            </div>
+            <h4>Players in Lobby:</h4>
+            <div id="player-list"></div>
+            <div id="host-controls" class="hidden">
+                <button onclick="startGame()">Start Game</button>
+            </div>
+            <p id="wait-message" style="color: #a8a8b3;">Waiting for the host to start...</p>
+        </div>
+
+        <div id="screen-answering" class="hidden">
+            <h2 style="color: #fd951f;">🤔 The Question:</h2>
+            <h3 id="display-question">...</h3>
+            <textarea id="answer-input" rows="4" placeholder="Write your highly detailed, honest response here..."></textarea>
+            <button id="submit-btn" onclick="submitAnswer()">Submit Secret Answer</button>
+            <p id="submission-status" style="color: #a8a8b3;"></p>
+        </div>
+
+        <div id="screen-voting" class="hidden">
+            <span id="vote-progress" style="color: #8257e5; font-weight: bold;"></span>
+            <h2 style="color: #04d361;">💬 Anonymous Answer:</h2>
+            <div id="display-answer" style="font-size: 18px; font-style: italic; background:#121214; padding:15px; border-radius:6px; border-left:4px solid #04d361;"></div>
+            
+            <h4 style="margin-top:20px;">Discuss & Vote Verbally! Who wrote this?</h4>
+            <div id="voting-options"></div>
+
+            <div id="host-reveal-controls" class="hidden">
+                <button id="reveal-btn" onclick="revealAuthor()">🥁 Reveal Author</button>
+                <button id="next-vote-btn" class="hidden" onclick="nextVote()">Next Answer ➡️</button>
+            </div>
+            <h2 id="reveal-text" style="color:#fd951f; margin-top:20px;"></h2>
+        </div>
+
+        <div id="screen-end" class="hidden">
+            <h2>🏁 Round Completed!</h2>
+            <p>Ready for another question block?</p>
+            <div id="host-end-controls" class="hidden">
+                <button onclick="nextRound()">Next Question</button>
+            </div>
+            <p id="client-end-wait" style="color: #a8a8b3;">Waiting for host to load next round...</p>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let isHost = false;
+
+        function showScreen(screenId) {
+            ['screen-login', 'screen-lobby', 'screen-answering', 'screen-voting', 'screen-end'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(screenId).classList.remove('hidden');
+        }
+
+        function joinGame() {
+            const name = document.getElementById('username').value.trim();
+            if(!name) return alert("Please enter a name!");
+            socket.emit('join_game', { name: name });
+            showScreen('screen-lobby');
+        }
+
+        function startGame() { socket.emit('start_game'); }
+        function submitAnswer() {
+            const text = document.getElementById('answer-input').value.trim();
+            if(text.length < 10) return alert("Your answer must be at least 10 characters long to ensure enough detail!");
+            socket.emit('submit_answer', { answer: text });
+            document.getElementById('submit-btn').disabled = true;
+            document.getElementById('submission-status').innerText = "Answer locked in! Waiting for others...";
+        }
+        function revealAuthor() { socket.emit('reveal_answer'); }
+        function nextVote() { socket.emit('next_vote'); }
+        function nextRound() { socket.emit('next_round'); }
+
+        // --- Socket Events ---
+        socket.on('host_status', (data) => {
+            isHost = data.isHost;
+            if(isHost) {
+                document.getElementById('host-controls').classList.remove('hidden');
+                document.getElementById('wait-message').classList.add('hidden');
+            }
+        });
+
+        socket.on('update_players', (players) => {
+            const list = document.getElementById('player-list');
+            list.innerHTML = players.map(p => `<span class="player-tag">${p}</span>`).join('');
+        });
+
+        socket.on('game_started', (data) => {
+            document.getElementById('display-question').innerText = `"${data.question}"`;
+            document.getElementById('answer-input').value = "";
+            document.getElementById('submit-btn').disabled = false;
+            document.getElementById('submission-status').innerText = "";
+            showScreen('screen-answering');
+        });
+
+        socket.on('answer_received', (data) => {
+            if(document.getElementById('submit-btn').disabled) {
+                document.getElementById('submission-status').innerText = `Answer locked in! (${data.count} players ready)`;
+            }
+        });
+
+        socket.on('start_voting_turn', (data) => {
+            showScreen('screen-voting');
+            document.getElementById('vote-progress').innerText = `ANSWER ${data.index} OF ${data.total}`;
+            document.getElementById('display-answer').innerText = `"${data.answer}"`;
+            document.getElementById('reveal-text').innerText = "";
+            
+            const options = document.getElementById('voting-options');
+            options.innerHTML = data.players.map(p => `<span class="player-tag">${p}</span>`).join('');
+
+            if(isHost) {
+                document.getElementById('host-reveal-controls').classList.remove('hidden');
+                document.getElementById('reveal-btn').classList.remove('hidden');
+                document.getElementById('next-vote-btn').classList.add('hidden');
+            }
+        });
+
+        socket.on('author_revealed', (data) => {
+            document.getElementById('reveal-text').innerText = `🎉 Author: ${data.author.toUpperCase()}!`;
+            if(isHost) {
+                document.getElementById('reveal-btn').classList.add('hidden');
+                document.getElementById('next-vote-btn').classList.remove('hidden');
+            }
+        });
+
+        socket.on('round_ended', () => {
+            showScreen('screen-end');
+            if(isHost) {
+                document.getElementById('host-end-controls').classList.remove('hidden');
+                document.getElementById('client-end-wait').classList.add('hidden');
+            }
+        });
+
+        socket.on('error', (msg) => alert(msg));
+    </script>
+</body>
+</html>
